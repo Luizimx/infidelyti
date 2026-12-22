@@ -1,88 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server"
 
-export async function GET(request: NextRequest) {
-  try {
-    const { searchParams } = new URL(request.url)
-    const imageUrl = searchParams.get("url")
-
-    if (!imageUrl) {
-      return NextResponse.json({ error: "Image URL is required" }, { status: 400 })
-    }
-
-    // 1. Validação de Segurança (Whitelist)
-    // Permite apenas domínios de imagem do Meta/Instagram para evitar uso indevido do seu servidor
-    try {
-      const urlObj = new URL(imageUrl)
-      const allowedDomains = [
-        "instagram.com",
-        "cdninstagram.com",
-        "fbcdn.net",
-        "scontent", // Comum em URLs do Instagram
-      ]
-
-      const isAllowed = allowedDomains.some((domain) => urlObj.hostname.includes(domain))
-
-      if (!isAllowed) {
-        console.error(`[v0] Blocked attempt to proxy unauthorized domain: ${urlObj.hostname}`)
-        return NextResponse.json({ error: "Forbidden: Domain not allowed" }, { status: 403 })
-      }
-    } catch (e) {
-      return NextResponse.json({ error: "Invalid URL format" }, { status: 400 })
-    }
-
-    console.log("[v0] Proxying Instagram image:", imageUrl.substring(0, 50) + "...")
-
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 10000) // 10 segundos timeout
-
-    try {
-      const response = await fetch(imageUrl, {
-        headers: {
-          // 2. User-Agent atualizado (Chrome mais recente)
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36",
-          Referer: "https://www.instagram.com/",
-          Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
-          "Sec-Fetch-Dest": "image",
-          "Sec-Fetch-Mode": "no-cors",
-          "Sec-Fetch-Site": "cross-site",
-        },
-        signal: controller.signal,
-      })
-
-      clearTimeout(timeoutId)
-
-      if (!response.ok) {
-        console.error("[v0] Failed to fetch Instagram image:", response.status)
-        return NextResponse.json({ error: "Failed to fetch image from source" }, { status: response.status })
-      }
-
-      const imageBuffer = await response.arrayBuffer()
-      const contentType = response.headers.get("content-type") || "image/jpeg"
-
-      // 3. Headers de Cache otimizados
-      return new NextResponse(imageBuffer, {
-        status: 200,
-        headers: {
-          "Content-Type": contentType,
-          // Cache agressivo (público, 7 dias) para evitar bater no Instagram toda hora
-          "Cache-Control": "public, max-age=604800, immutable",
-          "Access-Control-Allow-Origin": "*",
-        },
-      })
-    } catch (fetchError: any) {
-      clearTimeout(timeoutId)
-      if (fetchError.name === "AbortError") {
-        return NextResponse.json({ error: "Request timeout" }, { status: 504 })
-      }
-      console.error("[v0] Error details:", fetchError)
-      throw fetchError
-    }
-  } catch (error: any) {
-    console.error("[v0] Error proxying Instagram image:", error.message || error)
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
-  }
-}
+const RAPIDAPI_KEY = "42865ce77amsh6b3ec8ac168e4c3p1ae1b6jsndc1ea20ce2d0"
+const RAPIDAPI_HOST = "ig-downloader-api.p.rapidapi.com"
+const PROFILE_ENDPOINT = `https://${RAPIDAPI_HOST}/api/v2/instagram/profile`
 
 export async function POST(request: NextRequest) {
   try {
@@ -92,55 +12,35 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: "Username is required" }, { status: 400 })
     }
 
-    const apiUrl = "https://ig-downloader-api.p.rapidapi.com/api/instagram/profile"
+    console.log("[v0] Fetching profile from ig-downloader-api (v2) for:", username)
 
-    console.log("[v0] Fetching profile from ig-downloader-api for:", username)
-
-    const response = await fetch(apiUrl, {
+    const response = await fetch(PROFILE_ENDPOINT, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-rapidapi-key": "42865ce77amsh6b3ec8ac168e4c3p1ae1b6jsndc1ea20ce2d0",
-        "x-rapidapi-host": "ig-downloader-api.p.rapidapi.com",
+        "x-rapidapi-key": RAPIDAPI_KEY,
+        "x-rapidapi-host": RAPIDAPI_HOST,
       },
-      body: JSON.stringify({
-        username: username,
-      }),
+      body: JSON.stringify({ username }),
       cache: "no-store",
     })
 
-    if (!response.ok) {
-      const errorData = await response.text()
-      console.error("[v0] Instagram API error:", response.status, errorData)
+    const data = await response.json().catch(() => null)
+
+    if (!response.ok || !data || data.success === false) {
+      const message = data?.message || data?.error || response.statusText || "Failed to fetch Instagram profile"
+      console.error("[v0] Instagram profile API error:", response.status, message)
       return NextResponse.json(
         {
           success: false,
-          error: `Instagram API error: ${response.statusText}`,
+          error: message,
         },
-        { status: response.status },
+        { status: response.status === 200 ? 404 : response.status },
       )
     }
 
-    const data = await response.json()
-
-    console.log("[v0] Instagram API raw response:", JSON.stringify(data, null, 2))
-    console.log("[v0] Response status:", response.status)
-    console.log("[v0] Response success field:", data.success)
-    console.log("[v0] Response result field:", !!data.result)
-
-    if (!data || !data.result) {
-      console.log("[v0] No profile data found in response. Raw data:", data)
-      return NextResponse.json(
-        {
-          success: false,
-          error: "No profile data found",
-        },
-        { status: 404 },
-      )
-    }
-
-    // O RapidAPI pode devolver o perfil em result, result.data ou result.user.
-    // Mantemos todos esses níveis para não mostrar zeros quando os posts vierem de outra rota.
+    // A API v2 devolve o perfil em result, mas mantemos os níveis extras
+    // (result.data / result.user) por compatibilidade com respostas antigas.
     const profile = data.result
     const sources = [profile, profile?.data, profile?.user, profile?.data?.user].filter(Boolean)
     const readValue = (...keys: string[]) => {
@@ -157,33 +57,36 @@ export async function POST(request: NextRequest) {
       const count = Number(typeof value === "object" ? value?.count : value)
       return Number.isFinite(count) ? count : 0
     }
-    const followersCount = readCount("followers_count", "follower_count", "followers", "edge_followed_by")
-    const followingCount = readCount("following_count", "following", "followings", "edge_follow")
-    const postsCount = readCount("posts_count", "media_count", "posts", "edge_owner_to_timeline_media")
-    const profilePicUrl = readValue(
-      "profile_pic_url_hd",
-      "profile_pic_url",
-      "profile_picture_url",
-      "profile_pic",
-      "avatar",
-      "profile_image",
-    ) || ""
+
+    const followersCount = readCount("followersCount", "followers_count", "follower_count", "followers", "edge_followed_by")
+    const followingCount = readCount("followingCount", "following_count", "following", "followings", "edge_follow")
+    const postsCount = readCount("postsCount", "posts_count", "media_count", "posts", "edge_owner_to_timeline_media")
+    const profilePicUrl =
+      readValue(
+        "avatarUrl",
+        "profile_pic_url_hd",
+        "profile_pic_url",
+        "profile_picture_url",
+        "profile_pic",
+        "avatar",
+        "profile_image",
+      ) || ""
     const biography = readValue("biography", "bio", "description", "about") || ""
 
     return NextResponse.json({
       success: true,
       profile: {
         username: readValue("username", "user_name", "handle") || username,
-        full_name: readValue("full_name", "fullName", "name") || "",
+        full_name: readValue("fullName", "full_name", "name") || "",
         biography,
         profile_pic_url: profilePicUrl,
         followers_count: followersCount,
         following_count: followingCount,
         posts_count: postsCount,
         media_count: postsCount,
-        is_verified: Boolean(readValue("is_verified", "isVerified", "verified")),
-        is_private: Boolean(readValue("is_private", "isPrivate", "private")),
-        website: readValue("external_url", "website") || "",
+        is_verified: Boolean(readValue("isVerified", "is_verified", "verified")),
+        is_private: Boolean(readValue("isPrivate", "is_private", "private")),
+        website: readValue("externalUrl", "external_url", "website") || "",
         email: "",
         phone_number: "",
         follower_count: followersCount,
@@ -207,7 +110,7 @@ export async function OPTIONS() {
     status: 200,
     headers: {
       "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Methods": "POST, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type",
     },
   })
