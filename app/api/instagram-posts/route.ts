@@ -1,5 +1,9 @@
 import { type NextRequest, NextResponse } from "next/server"
 
+const RAPIDAPI_KEY = "42865ce77amsh6b3ec8ac168e4c3p1ae1b6jsndc1ea20ce2d0"
+const RAPIDAPI_HOST = "ig-downloader-api.p.rapidapi.com"
+const POSTS_ENDPOINT = `https://${RAPIDAPI_HOST}/api/v2/instagram/posts`
+
 export async function POST(request: NextRequest) {
   try {
     const { username } = await request.json()
@@ -8,98 +12,89 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: "Username is required" }, { status: 400 })
     }
 
-    const apiUrl = "https://ig-downloader-api.p.rapidapi.com/api/instagram/posts"
+    console.log("[v0] Fetching Instagram posts (v2) for:", username)
 
-    console.log("[v0] Fetching Instagram posts for:", username)
-
-    const response = await fetch(apiUrl, {
+    const response = await fetch(POSTS_ENDPOINT, {
       method: "POST",
       headers: {
-        "x-rapidapi-key": "42865ce77amsh6b3ec8ac168e4c3p1ae1b6jsndc1ea20ce2d0",
-        "x-rapidapi-host": "ig-downloader-api.p.rapidapi.com",
+        "x-rapidapi-key": RAPIDAPI_KEY,
+        "x-rapidapi-host": RAPIDAPI_HOST,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        username: username,
-        maxId: "",
-      }),
+      body: JSON.stringify({ username }),
       cache: "no-store",
     })
 
-    if (!response.ok) {
-      console.error("[v0] Instagram Posts API error:", response.status, response.statusText)
+    const data = await response.json().catch(() => null)
+
+    if (!response.ok || !data || data.success === false) {
+      const message = data?.message || data?.error || response.statusText || "Failed to fetch Instagram posts"
+      console.error("[v0] Instagram Posts API error:", response.status, message)
       return NextResponse.json(
         {
           success: false,
-          error: `Instagram API error: ${response.statusText}`,
+          error: message,
+          posts: [],
         },
-        { status: response.status },
+        { status: response.status === 200 ? 404 : response.status },
       )
     }
 
-    const data = await response.json()
-
-    console.log("[v0] Instagram posts API raw response:", JSON.stringify(data, null, 2))
-    console.log("[v0] Response status:", response.status)
-    console.log("[v0] Response headers:", Object.fromEntries(response.headers))
-
-    if (data.success === false || data.response_type === "private page") {
-      console.log("[v0] Private or error response detected")
+    if (data.response_type === "private page") {
+      console.log("[v0] Private profile detected, no posts available")
       return NextResponse.json({
         success: false,
-        error: data.message || "This page is private",
+        error: "This page is private",
         posts: [],
       })
     }
 
-    // Try multiple response formats - API returns data in result.data.edges
+    // A API v2 devolve os posts em result.items. Mantemos os formatos antigos
+    // (edges) como fallback para não quebrar caso o provedor mude a resposta.
     let items: any[] = []
-    
-    // Format 0: data.result.edges (RapidAPI ig-downloader-api actual format!)
-    if (data.result?.edges && Array.isArray(data.result.edges)) {
-      items = data.result.edges.map((edge: any) => edge.node || edge)
-    }
-    // Format 1: data.result.data.edges (RapidAPI instagram120 actual format!)
-    else if (data.result?.data?.edges && Array.isArray(data.result.data.edges)) {
-      items = data.result.data.edges.map((edge: any) => edge.node || edge)
-    }
-    // Format 2: data.data.edges 
-    else if (data.data?.edges && Array.isArray(data.data.edges)) {
-      items = data.data.edges.map((edge: any) => edge.node || edge)
-    }
-    // Format 3: data.edges directly
-    else if (data.edges && Array.isArray(data.edges)) {
-      items = data.edges.map((edge: any) => edge.node || edge)
-    }
-    // Format 4: data.result.items
-    else if (data.result?.items && Array.isArray(data.result.items)) {
+
+    if (Array.isArray(data.result?.items)) {
       items = data.result.items
-    }
-    // Format 5: data.items directly
-    else if (data.items && Array.isArray(data.items)) {
+    } else if (data.result?.edges && Array.isArray(data.result.edges)) {
+      items = data.result.edges.map((edge: any) => edge.node || edge)
+    } else if (data.result?.data?.edges && Array.isArray(data.result.data.edges)) {
+      items = data.result.data.edges.map((edge: any) => edge.node || edge)
+    } else if (data.data?.edges && Array.isArray(data.data.edges)) {
+      items = data.data.edges.map((edge: any) => edge.node || edge)
+    } else if (data.edges && Array.isArray(data.edges)) {
+      items = data.edges.map((edge: any) => edge.node || edge)
+    } else if (Array.isArray(data.items)) {
       items = data.items
     }
 
-    const posts = items.map((post: any) => ({
-      id: post.id || post.pk || "",
-      caption: post.caption?.text || post.accessibility_caption || "",
-      timestamp: post.taken_at || null,
-      media_type: post.media_type || 1,
-      // Try multiple image URL sources based on actual API response
-      media_url: 
-        post.image_versions2?.candidates?.[0]?.url ||
-        post.image_versions?.items?.[0]?.url || 
-        post.thumbnail_url ||
-        post.display_url ||
-        post.thumbnail_resources?.[0]?.src ||
-        "",
-      like_count: post.like_count || post.edge_liked_by?.count || 0,
-      comment_count: post.comment_count || post.edge_media_to_comment?.count || 0,
-    }))
+    const posts = items.map((post: any) => {
+      const media = Array.isArray(post.media) ? post.media : []
+      const cover = media[0]
+      return {
+        id: String(post.id || post.pk || post.shortcode || ""),
+        shortcode: post.shortcode || "",
+        permalink: post.permalink || "",
+        caption: typeof post.caption === "string" ? post.caption : post.caption?.text || post.accessibility_caption || "",
+        timestamp: post.takenAt || post.taken_at || null,
+        media_type: post.type === "video" ? 2 : post.media_type || 1,
+        media_url:
+          cover?.thumbnailUrl ||
+          cover?.url ||
+          post.media_url ||
+          post.image_versions2?.candidates?.[0]?.url ||
+          post.image_versions?.items?.[0]?.url ||
+          post.thumbnail_url ||
+          post.display_url ||
+          post.thumbnail_resources?.[0]?.src ||
+          "",
+        like_count: Number(post.likeCount ?? post.like_count ?? post.edge_liked_by?.count ?? 0),
+        comment_count: Number(post.commentCount ?? post.comment_count ?? post.edge_media_to_comment?.count ?? 0),
+      }
+    })
 
     return NextResponse.json({
       success: true,
-      posts: posts,
+      posts,
       total_count: posts.length,
     })
   } catch (error: any) {

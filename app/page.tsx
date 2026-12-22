@@ -2853,7 +2853,9 @@ const fetchUserLocation = async () => {
                             alt={`Post ${index + 1}`}
                             className="w-full h-full object-cover"
                             onError={(e) => {
-                              (e.target as HTMLImageElement).src = "/placeholder.svg"
+                              const img = e.currentTarget
+                              img.onerror = null
+                              img.src = "/placeholder.svg"
                             }}
                           />
                           <div className="absolute bottom-0.5 left-0.5 flex items-center gap-0.5 bg-black/60 px-1 py-0.5 rounded text-[10px]">
@@ -2998,11 +3000,11 @@ case 4: // OLD STAGE 2: Detection and Notifications
   <div className="glass-card p-4 rounded-xl border border-red-500/50 animate-fade-in-delay-1 animate-blink-alert text-red-400">
   <p className="text-lg text-red-400 flex items-center gap-3">
   <Flame className="text-red-400 flex-shrink-0" size={24} />
-> <span>Hidden Tinder profile <span className="text-white font-semibold">detected</span></span>
+  <span>Hidden Tinder profile <span className="text-white font-semibold">detected</span></span>
   </p>
   </div>
   <div className="glass-card p-4 rounded-xl border border-blue-500/30 animate-fade-in-delay-2">
-    <p className="text-lg text-blue-400 flex items-center gap-3">
+    <div className="text-lg text-blue-400 flex items-center gap-3">
                 {imagePreviewUrl ? (
                   <div className="relative w-7 h-7 rounded-full overflow-hidden border-2 border-blue-400 flex items-center justify-center flex-shrink-0">
                     <img
@@ -3019,7 +3021,7 @@ case 4: // OLD STAGE 2: Detection and Notifications
                   <MessageCircle className="text-blue-400 flex-shrink-0" size={24} />
                 )}
                 <span>Private messages <span className="text-white font-semibold">found</span></span>
-    </p>
+    </div>
   </div>
   <div className="glass-card p-4 rounded-xl border border-pink-500/30 animate-fade-in-delay-3">
     <p className="text-lg text-pink-400 flex items-center gap-3">
@@ -3031,7 +3033,7 @@ case 4: // OLD STAGE 2: Detection and Notifications
   <div className="glass-card p-4 rounded-xl border border-purple-500/50 animate-fade-in-delay-4 animate-blink-alert text-purple-400">
   <p className="text-lg text-purple-400 flex items-center gap-3">
   <MapPin className="text-purple-400 flex-shrink-0" size={24} />
-> <span>Location detected: <span className="text-white font-semibold">{investigatedLocation}</span></span>
+  <span>Location detected: <span className="text-white font-semibold">{investigatedLocation}</span></span>
   </p>
   </div>
               )}
@@ -4068,7 +4070,9 @@ case 7: // OLD STAGE 3: Revelation - Platform Detection
                       alt="Profile"
                       className="w-full h-full object-cover"
                       onError={(e) => {
-                        (e.target as HTMLImageElement).src = "/placeholder-user.jpg"
+                        const img = e.currentTarget
+                        img.onerror = null
+                        img.src = "/placeholder-user.jpg"
                       }}
                     />
                   ) : (
