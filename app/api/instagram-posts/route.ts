@@ -80,22 +80,31 @@ export async function POST(request: NextRequest) {
       items = data.items
     }
 
-    const posts = items.map((post: any) => ({
-      id: post.id || post.pk || "",
-      caption: post.caption?.text || post.accessibility_caption || "",
-      timestamp: post.taken_at || null,
-      media_type: post.media_type || 1,
-      // Try multiple image URL sources based on actual API response
-      media_url: 
-        post.image_versions2?.candidates?.[0]?.url ||
-        post.image_versions?.items?.[0]?.url || 
-        post.thumbnail_url ||
-        post.display_url ||
-        post.thumbnail_resources?.[0]?.src ||
-        "",
-      like_count: post.like_count || post.edge_liked_by?.count || 0,
-      comment_count: post.comment_count || post.edge_media_to_comment?.count || 0,
-    }))
+    const posts = items.map((post: any) => {
+      const likeCount = post.like_count ?? post.likeCount ?? post.edge_liked_by?.count ?? 0
+      const commentCount =
+        post.comment_count ?? post.childCommentCount ?? post.edge_media_to_comment?.count ?? 0
+
+      return {
+        id: post.id || post.pk || "",
+        caption: post.caption?.text || post.text || post.accessibility_caption || "",
+        timestamp: post.taken_at ?? post.createdAt ?? null,
+        media_type: post.media_type || 1,
+        // A resposta em result.items só traz a foto do autor (avatarUrl) quando não há mídia do post.
+        media_url:
+          post.image_versions2?.candidates?.[0]?.url ||
+          post.image_versions?.items?.[0]?.url ||
+          post.thumbnail_url ||
+          post.display_url ||
+          post.thumbnail_resources?.[0]?.src ||
+          post.owner?.avatarUrl ||
+          post.avatarUrl ||
+          "",
+        like_count: Number(likeCount) || 0,
+        comment_count: Number(commentCount) || 0,
+        owner_username: post.owner?.username || post.username || "",
+      }
+    })
 
     return NextResponse.json({
       success: true,
